@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w_todo">A mai feladatok sorrendben, egy koppintással kipipálhatók</string>
+    <string name="w_cal">A mai és holnapi naptáresemények</string>
+</resources>
