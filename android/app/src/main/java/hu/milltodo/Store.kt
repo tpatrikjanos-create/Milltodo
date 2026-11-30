@@ -12,11 +12,13 @@ import java.net.URLEncoder
 object Store {
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences("mt", Context.MODE_PRIVATE)
 
-    fun session(c: Context): JSONObject? = try {
+    fun session(c: Context): JSONObject? {
         val s = prefs(c).getString("session", null) ?: return null
-        val j = JSONObject(s)
-        if (j.optString("uid").isEmpty()) null else j
-    } catch (e: Exception) { null }
+        return try {
+            val j = JSONObject(s)
+            if (j.optString("uid").isEmpty()) null else j
+        } catch (e: Exception) { null }
+    }
 
     fun widget(c: Context): JSONObject = try { JSONObject(prefs(c).getString("widget", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
     fun alarms(c: Context): JSONArray = try { JSONArray(prefs(c).getString("alarms", "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
