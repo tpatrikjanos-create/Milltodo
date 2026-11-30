@@ -59,19 +59,15 @@ class MainActivity : ComponentActivity() {
             try { val j = JSONObject(json); if (j.optString("refresh").isNotEmpty()) p.putString("refresh", j.optString("refresh")).putLong("tokExp", 0) } catch (e: Exception) {}
             p.apply()
             Alarms.startSync(this@MainActivity)
+            runOnUiThread { SyncService.start(this@MainActivity) }
         }
 
+        // A riasztásokat és a widgeteket a telefon maga számolja az élő adatból (SyncService).
         @JavascriptInterface
-        fun setAlarms(json: String) {
-            Store.saveOut(this@MainActivity, null, json, true)
-            try { Alarms.schedule(this@MainActivity, JSONArray(json)) } catch (e: Exception) {}
-        }
+        fun setAlarms(json: String) { SyncService.start(this@MainActivity) }
 
         @JavascriptInterface
-        fun setWidget(json: String) {
-            Store.saveOut(this@MainActivity, json, null, true)
-            Widgets.refresh(this@MainActivity)
-        }
+        fun setWidget(json: String) { runOnUiThread { Widgets.refresh(this@MainActivity) } }
 
         @JavascriptInterface
         fun voice() = runOnUiThread { startVoice() }
@@ -195,6 +191,8 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
         askPerms(false)
+        Data.load(this)
+        SyncService.start(this)
         Alarms.startSync(this)
     }
 

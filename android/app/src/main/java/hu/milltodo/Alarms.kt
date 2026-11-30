@@ -24,6 +24,7 @@ object Alarms {
     private const val MAX = 100
 
     fun schedule(c: Context, list: JSONArray) {
+        if (Data.root.length() == 0) return   // még nincs helyi adat: a régi riasztások maradnak
         val am = c.getSystemService(AlarmManager::class.java)
         val p = Store.prefs(c)
         // a korábban ütemezettek törlése (az ismétlődő makacs riasztásokat is)
@@ -82,16 +83,13 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
     override fun doWork(): Result {
         val c = applicationContext
         if (Store.session(c) == null) return Result.success()
+        SyncService.start(c)
         Store.flushOps(c)
-        val w = Store.get(c, "todo_out/widget")
-        val a = Store.get(c, "todo_out/alarms")
-        if (w != null && w != "null") {
-            val old = Store.widget(c).optLong("at", 0)
-            val nw = try { JSONObject(w).optLong("at", 0) } catch (e: Exception) { 0L }
-            if (nw >= old) {
-                Store.saveOut(c, w, if (a != null && a != "null") a else null, true)
-                if (a != null && a != "null") Alarms.schedule(c, JSONArray(a))
-            }
+        Data.load(c)
+        val all = Store.get(c, "todo")
+        if (all != null && all != "null") {
+            try { Data.apply("", JSONObject(all), false); Data.saveSoon(c) } catch (e: Exception) {}
+            Alarms.schedule(c, Data.alarms())
         }
         Widgets.refresh(c)
         return Result.success()
@@ -101,7 +99,9 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         Alarms.channels(c)
-        Alarms.schedule(c, Store.alarms(c))
+        Data.load(c)
+        Alarms.schedule(c, Data.alarms())
+        SyncService.start(c)
         Alarms.startSync(c, true)
     }
 }

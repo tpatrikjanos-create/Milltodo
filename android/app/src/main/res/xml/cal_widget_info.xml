@@ -3,4 +3,4 @@
     android:minWidth="250dp" android:minHeight="110dp" android:targetCellWidth="4" android:targetCellHeight="2"
     android:minResizeWidth="180dp" android:minResizeHeight="80dp" android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000" android:initialLayout="@layout/widget_cal" android:widgetCategory="home_screen"
-    android:description="@string/w_cal" android:previewLayout="@layout/widget_cal" />
+    android:description="@string/w_cal" android:previewLayout="@layout/widget_cal" android:configure="hu.milltodo.WidgetConfigActivity" android:widgetFeatures="reconfigurable" />

@@ -2,7 +2,10 @@
  * MillToDo ⇄ Google Naptár híd
  * 1. Másold a MillToDo-ból kapott kulcsot a BEALLITAS idézőjelei közé.
  * 2. Mentés, majd futtasd egyszer a „telepites” függvényt (engedélyezd a naptár elérését).
- * Utána 5 percenként magától fut, a fő naptáraddal oda-vissza szinkronizál.
+ * 3. Azonnali szinkronhoz: Üzembe helyezés → Új üzembe helyezés → Webalkalmazás (végrehajtás: Én, hozzáférés: Bárki),
+ *    majd futtasd újra a „telepites”-t.
+ * Utána magától fut: a naptár minden változásakor azonnal, az app minden változásakor azonnal,
+ * és biztonsági tartalékként 5 percenként.
  */
 const BEALLITAS = '';
 
@@ -13,8 +16,32 @@ const ABLAK_JOVO = 60;   // ennyi napra előre
 function telepites() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('szinkron').timeBased().everyMinutes(5).create();
+  // a naptár bármely változása azonnal elindítja
+  ScriptApp.newTrigger('szinkron').forUserCalendar(Session.getEffectiveUser().getEmail()).onEventUpdated().create();
   szinkron();
-  Logger.log('Kész: a szinkron 5 percenként fut.');
+  Logger.log(ScriptApp.getService().getUrl() ? 'Kész: azonnali szinkron bekapcsolva.' : 'Kész. Az azonnali módhoz helyezd üzembe webalkalmazásként, és futtasd újra.');
+}
+
+/** Az app ezt hívja meg minden változás után (webalkalmazás-cím + titkos kulcs). */
+function doGet(e) {
+  const k = PropertiesService.getScriptProperties().getProperty('hookKey');
+  if (!e || !e.parameter || !k || e.parameter.k !== k) return ContentService.createTextOutput('no');
+  szinkron();
+  return ContentService.createTextOutput('ok');
+}
+
+/** A webalkalmazás címét (titkos kulccsal) feltölti, hogy az app azonnal szólni tudjon. */
+function horog_(c, tok) {
+  let u = '';
+  try { u = ScriptApp.getService().getUrl() || ''; } catch (e) {}
+  if (!u) return;
+  const props = PropertiesService.getScriptProperties();
+  let k = props.getProperty('hookKey');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, ''); props.setProperty('hookKey', k); }
+  const full = u + '?k=' + k;
+  if (props.getProperty('hookSent') === full) return;
+  fb_(c, tok, 'todo/meta/gcalHook', 'put', full);
+  props.setProperty('hookSent', full);
 }
 
 function cfg_() {
@@ -142,6 +169,7 @@ function szinkron() {
     }
     fb_(c, tok, 'todo/cal', 'put', out);
     fb_(c, tok, 'todo/meta/gcal', 'put', Date.now());
+    horog_(c, tok);
   } finally {
     lock.releaseLock();
   }

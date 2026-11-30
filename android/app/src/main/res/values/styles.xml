@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="WTitle"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item><item name="android:textColor">#FFFFFF</item><item name="android:textSize">18sp</item><item name="android:textStyle">bold</item><item name="android:maxLines">1</item><item name="android:ellipsize">end</item></style>
+    <style name="WSub"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item><item name="android:textColor">#FB7185</item><item name="android:textSize">11.5sp</item></style>
+    <style name="WEmpty"><item name="android:layout_width">match_parent</item><item name="android:layout_height">match_parent</item><item name="android:gravity">center</item><item name="android:textColor">#9DB8AF</item><item name="android:textSize">14sp</item></style>
+    <style name="WHead"><item name="android:layout_width">match_parent</item><item name="android:layout_height">wrap_content</item><item name="android:paddingStart">18dp</item><item name="android:paddingTop">12dp</item><item name="android:paddingBottom">4dp</item><item name="android:textColor">#9FD8C6</item><item name="android:textSize">13sp</item><item name="android:textStyle">bold</item></style>
+    <style name="WTask"><item name="android:layout_width">match_parent</item><item name="android:layout_height">wrap_content</item><item name="android:textColor">#F0FAF6</item><item name="android:textSize">15sp</item><item name="android:maxLines">2</item><item name="android:ellipsize">end</item></style>
+    <style name="WMeta"><item name="android:layout_width">match_parent</item><item name="android:layout_height">wrap_content</item><item name="android:textColor">#9DB8AF</item><item name="android:textSize">12sp</item><item name="android:maxLines">1</item><item name="android:ellipsize">end</item><item name="android:layout_marginTop">2dp</item></style>
+    <style name="WTime"><item name="android:layout_width">wrap_content</item><item name="android:layout_height">wrap_content</item><item name="android:textColor">#FFFFFF</item><item name="android:textSize">15sp</item><item name="android:textStyle">bold</item><item name="android:layout_marginEnd">10dp</item></style>
+    <!-- átlátszó háttérhez: árnyékos szöveg -->
+    <style name="WShadow"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WTitleS" parent="WTitle"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WSubS" parent="WSub"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WEmptyS" parent="WEmpty"><item name="android:textColor">#FFFFFF</item><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WHeadS" parent="WHead"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WTaskS" parent="WTask"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WMetaS" parent="WMeta"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+    <style name="WTimeS" parent="WTime"><item name="android:shadowColor">#E6000000</item><item name="android:shadowRadius">5</item><item name="android:shadowDy">1</item></style>
+</resources>

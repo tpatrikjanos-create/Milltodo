@@ -75,13 +75,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val task = a.optString("task")
         if (task.isNotEmpty()) {
             if (Store.isHandled(c, task, a.optString("d"))) return
-            // ismételt makacs jelzésnél: ha közben máshol kész lett, már nincs a mai listában
-            if (a.optBoolean("repeat")) {
-                val arr = Store.widget(c).optJSONArray("tasks")
-                var found = false
-                if (arr != null) for (k in 0 until arr.length()) if (arr.getJSONObject(k).optString("id") == task) found = true
-                if (!found) return
-            }
+            // ha közben (bárhol) kész lett vagy átkerült, már nem jelez
+            Data.load(c)
+            val t = Data.task(task)
+            if (t == null || t.optBoolean("done") || (a.optString("d").isNotEmpty() && Data.due(t) != a.optString("d"))) return
         }
         Notif.show(c, a)
         if (a.optBoolean("sticky")) Alarms.repeatLater(c, a, 10)
@@ -89,6 +86,7 @@ class AlarmReceiver : BroadcastReceiver() {
 }
 
 class ActionReceiver : BroadcastReceiver() {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     override fun onReceive(c: Context, i: Intent) {
         val op = i.getStringExtra("op") ?: return
         val a = try { JSONObject(i.getStringExtra("a") ?: "{}") } catch (e: Exception) { JSONObject() }
@@ -104,36 +102,15 @@ class ActionReceiver : BroadcastReceiver() {
                     "done", "snooze", "tomorrow" -> {
                         Notif.cancel(c, a)
                         Store.markHandled(c, task, a.optString("d"))
-                        if (op != "snooze") Store.dropTask(c, task)
-                        val o = JSONObject().put("op", op).put("id", task).put("d", a.optString("d"))
-                        if (op == "snooze") o.put("mins", 60)
-                        Store.op(c, o)
-                        Widgets.refresh(c)
+                        Data.load(c)
+                        main.post {
+                            when (op) { "done" -> Ops.complete(c, task); "snooze" -> Ops.snooze(c, task, 60); else -> Ops.moveTo(c, task, Data.addD(Data.today(), 1)) }
+                        }
                     }
-                    "roll" -> { Notif.cancel(c, a); Store.op(c, JSONObject().put("op", "rolltomorrow")) }
+                    "roll" -> { Notif.cancel(c, a); Data.load(c); main.post { Ops.rollTomorrow(c) } }
                 }
             } finally { pr.finish() }
         }.start()
     }
 }
 
-/** Átlátszó tevékenység a widget kattintásaihoz: kipipál, vagy továbbnyitja az appot. */
-class WidgetActivity : Activity() {
-    override fun onCreate(s: Bundle?) {
-        super.onCreate(s)
-        val op = intent.getStringExtra("op")
-        val id = intent.getStringExtra("id") ?: ""
-        if (op == "done" && id.isNotEmpty()) {
-            val d = intent.getStringExtra("d") ?: ""
-            Store.markHandled(c = this, id = id, d = d)
-            Store.dropTask(this, id)
-            Store.op(this, JSONObject().put("op", "done").put("id", id).put("d", d))
-            Widgets.refresh(this)
-        } else {
-            val act = intent.getStringExtra("mtAction") ?: "{\"a\":\"today\"}"
-            startActivity(Intent(this, MainActivity::class.java).putExtra("mtAction", act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }
-        finish()
-        overridePendingTransition(0, 0)
-    }
-}

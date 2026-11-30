@@ -3,8 +3,6 @@
     android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="18dp" android:paddingEnd="14dp" android:minHeight="46dp">
     <TextView android:id="@+id/bar" android:layout_width="4dp" android:layout_height="22dp" android:layout_marginEnd="12dp" android:background="#22D3EE" />
-    <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold" android:layout_marginEnd="10dp" />
-    <TextView android:id="@+id/et" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-        android:textColor="#F0FAF6" android:textSize="15sp" android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/time" style="@style/WTime" />
+    <TextView android:id="@+id/et" style="@style/WTask" android:layout_width="0dp" android:layout_weight="1" android:maxLines="1" />
 </LinearLayout>

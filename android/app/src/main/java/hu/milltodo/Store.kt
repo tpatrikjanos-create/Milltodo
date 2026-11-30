@@ -72,6 +72,9 @@ object Store {
     }
     fun get(c: Context, path: String): String? = url(c, path)?.let { http(it, "GET", null) }
     fun put(c: Context, path: String, body: String): Boolean = url(c, path)?.let { http(it, "PUT", body) != null } ?: false
+    fun delete(c: Context, path: String): Boolean = url(c, path)?.let { http(it, "DELETE", null) != null } ?: false
+    fun dbUrl(c: Context, path: String): String? = url(c, path)
+    fun forceRefresh(c: Context) = prefs(c).edit().putLong("tokExp", 0).apply()
 
     /** Művelet az appnak (kész, halasztás, felvétel). Ha nincs net, sorba kerül, a háttérszinkron küldi el. */
     fun op(c: Context, o: JSONObject) {
