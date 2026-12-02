@@ -83,7 +83,6 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
     override fun doWork(): Result {
         val c = applicationContext
         if (Store.session(c) == null) return Result.success()
-        SyncService.start(c)
         Store.flushOps(c)
         Data.load(c)
         val all = Store.get(c, "todo")
@@ -101,7 +100,6 @@ class BootReceiver : BroadcastReceiver() {
         Alarms.channels(c)
         Data.load(c)
         Alarms.schedule(c, Data.alarms())
-        SyncService.start(c)
         Alarms.startSync(c, true)
     }
 }

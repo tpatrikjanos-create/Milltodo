@@ -16,6 +16,12 @@ object Ops {
         Data.apply(path, v ?: JSONObject.NULL, false)
         Data.saveSoon(c)
         Thread { if (v == null) Store.delete(c, "todo/$path") else Store.put(c, "todo/$path", v.toString()) }.start()
+        if (path.startsWith("tasks/")) { main.removeCallbacks(ping); main.postDelayed(ping, 2500) }
+    }
+    /** a Google Naptár hidat azonnal futtatja (ha be van állítva) */
+    private val ping = Runnable {
+        val hook = Data.obj("meta").optString("gcalHook")
+        if (hook.isNotEmpty()) Thread { try { val con = java.net.URL(hook).openConnection() as java.net.HttpURLConnection; con.connectTimeout = 15000; con.readTimeout = 60000; con.responseCode; con.disconnect() } catch (e: Exception) {} }.start()
     }
     private fun saveTask(c: Context, t: JSONObject) { t.put("modified", System.currentTimeMillis()); write(c, "tasks/" + t.optString("id"), t) }
     private fun copy(id: String): JSONObject? = Data.task(id)?.let { JSONObject(it.toString()) }

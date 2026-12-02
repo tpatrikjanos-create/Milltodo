@@ -846,9 +846,9 @@ function put(path, val) {
   if (/^(tasks|calEdits)\//.test(path)) gcalPing();
   queueFlush();
 }
-/* Google Naptár híd azonnali futtatása (Androidon a natív szinkron szól neki) */
+/* Google Naptár híd azonnali futtatása minden feladat- és eseményváltozás után */
 const gcalPing = debounce(() => {
-  const h = D.meta && D.meta.gcalHook; if (!h || AND) return;
+  const h = D.meta && D.meta.gcalHook; if (!h) return;
   setTimeout(() => { try { fetch(h, { mode: "no-cors" }).catch(() => {}); } catch (e) {} }, 1500);   // előbb menjen fel a változás
 }, 1200);
 function putRaw(fullPath, val) { pend[fullPath] = val; queueFlush(); }   // pl. items/… (MillNotes) vagy img/…
@@ -1377,7 +1377,8 @@ const pushOut = debounce(() => {
   if (!session || !synced) return;
   const al = computeAlarms(), wg = computeWidget();
   const ja = JSON.stringify(al), jw = JSON.stringify(Object.assign({}, wg, { at: 0 }));
-  try { AND && AND.setAlarms(ja); AND && AND.setWidget(JSON.stringify(wg)); } catch (e) {}
+  // Androidon a telefon maga számolja a widgetet és az emlékeztetőket: megkapja a friss adatot
+  try { AND && AND.setData && AND.setData(JSON.stringify({ tasks: D.tasks, projects: D.projects, capture: D.capture, cal: D.cal, calEdits: D.calEdits || {}, filters: D.filters, meta: D.meta })); } catch (e) {}
   if (ja !== lastAl) { lastAl = ja; putRaw("todo_out/alarms", al); }
   if (jw !== lastWg) { lastWg = jw; putRaw("todo_out/widget", wg); }
   if (!AND) webAlarms(al);
