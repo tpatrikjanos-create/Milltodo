@@ -1299,8 +1299,12 @@ function delTask(id, undo = true) {
   const t = D.tasks[id]; if (!t) return;
   const kids = subtasks(id);
   put("tasks/" + id, null); for (const k of kids) put("tasks/" + k.id, null);
+  const sn = t.src && t.src.note && N[t.src.note];   // a jegyzetben a sor megmarad, de már nem kapcsolódik
+  if (sn && sn.tl && sn.tl[id]) putNote(Object.assign({}, sn, { tl: Object.assign({}, sn.tl, { [id]: Object.assign({}, sn.tl[id], { off: 1 }) }) }));
   render();
-  if (undo) toast("Feladat törölve", "Visszavonás", () => { put("tasks/" + id, t); for (const k of kids) put("tasks/" + k.id, k); render(); });
+  if (undo) toast("Feladat törölve", "Visszavonás", () => { put("tasks/" + id, t); for (const k of kids) put("tasks/" + k.id, k);
+    const n2 = sn && N[sn.id]; if (n2 && n2.tl && n2.tl[id]) { const e = Object.assign({}, n2.tl[id]); delete e.off; putNote(Object.assign({}, n2, { tl: Object.assign({}, n2.tl, { [id]: e }) })); }
+    render(); });
 }
 function ensureProject(name, parentId = null) {
   const ex = Object.values(D.projects).find(p => fold(p.name) === fold(name) && (p.parentId || null) === parentId);
@@ -1411,56 +1415,95 @@ function calEvents(from, to) {
 const evOnDay = d => calEvents(d, d);
 const fmtT = ms => { const d = new Date(ms); return p2(d.getHours()) + ":" + p2(d.getMinutes()); };
 
-/* ===== MillNotes-kapcsolat: „!!” sorok és Gyorsjegyzetek ===== */
-const TODO_LINE = /^(\s*)!!\s+(.*?)\s*$/;
-const MARK_RE = /\s*‹t:([a-z0-9]+)›\s*$/;
-function lineInfo(line) {
-  const m = line.match(TODO_LINE); if (!m) return null;
-  let body = m[2], id = null;
-  const mk = body.match(MARK_RE); if (mk) { id = mk[1]; body = body.replace(MARK_RE, ""); }
-  const done = /^~~.*~~$/.test(body);
-  if (done) body = body.slice(2, -2);
-  return { ind: m[1], text: body.trim(), id, done };
-}
-const fmtLine = (ind, text, id, done) => `${ind}!! ${done ? "~~" + text + "~~" : text} ‹t:${id}›`;
+/* ===== MillNotes-kapcsolat: a jegyzet pipálós sorai („- [ ] …”) és Gyorsjegyzetek =====
+   Csak azokban a jegyzetekben, ahol a MillNotes-ban be van kapcsolva (todo.on). A feladat-azonosító a jegyzet
+   tl mezőjében van: { feladatId: { x: sor, i: hányadik teendő sor, d: kész?, c: létrehozva, off: leválasztva, m: hiányzik óta } } */
+const TL_RE = /^(\s*)[-*] \[( |x|X)\](?: (.*))?$/;
+const OLD_RE = /^(\s*)!!\s+(.*?)\s*$/, MARK_RE = /\s*‹t:([a-z0-9]+)›\s*$/;
 const noteLive = n => n && n.type === "doc" && !n.trashedAt;
+const noteOn = n => noteLive(n) && n.todo && n.todo.on;
 function putNote(n) { n.modified = Date.now(); N[n.id] = n; putRaw("items/" + n.id, n); }
 let notesBusy = false;
 function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); }
+function noteLines(content) {
+  const out = []; let k = 0;
+  String(content || "").split("\n").forEach((ln, i) => { const m = ln.match(TL_RE); if (!m) return; const text = (m[3] || "").trim(); if (!text) return; out.push({ i, k: k++, text, done: m[2] !== " " }); });
+  return out;
+}
+function notePlan(n) {
+  const L = noteLines(n.content), tl = n.tl || {};
+  const ks = Object.keys(tl).map(id => Object.assign({ id }, tl[id]));
+  const used = new Set(), pair = new Map();
+  for (const ln of L) { const k = ks.find(x => !used.has(x.id) && x.x === ln.text); if (k) { used.add(k.id); pair.set(ln.i, k); } }
+  for (const ln of L) { if (pair.has(ln.i)) continue; const k = ks.find(x => !used.has(x.id) && x.i === ln.k && !L.some(o => o.text === x.x)); if (k) { used.add(k.id); pair.set(ln.i, k); } }
+  return { L, pair, gone: ks.filter(x => !used.has(x.id)) };
+}
+/* régi formátum („!! szöveg ‹t:id›”) átalakítása; a „Research list” kutatási lista: sima sorok, a feladatai törlődnek */
+function migrateNote(n) {
+  if (!noteLive(n) || !/^\s*!!\s/m.test(n.content || "")) return null;
+  const research = fold(n.name || "").trim() === "research list", ids = {}, now = Date.now();
+  let ch = false;
+  const out = n.content.split("\n").map((ln, i) => {
+    const m = ln.match(OLD_RE); if (!m) return ln;
+    let body = m[2], id = null; const mk = body.match(MARK_RE); if (mk) { id = mk[1]; body = body.replace(MARK_RE, ""); }
+    body = body.trim(); const done = /^~~.*~~$/.test(body); if (done) body = body.slice(2, -2).trim();
+    if (!body) return ln;
+    ch = true;
+    if (research) { if (id && D.tasks[id]) put("tasks/" + id, null); return m[1] + body; }
+    if (id) ids[i] = { id, done };
+    return m[1] + (done ? "- [x] " : "- [ ] ") + body;
+  });
+  if (!ch) return null;
+  const x = Object.assign({}, n, { content: out.join("\n") });
+  if (!research) {
+    const tl = Object.assign({}, n.tl || {});
+    for (const ln of noteLines(x.content)) { const o = ids[ln.i]; if (o) tl[o.id] = { x: ln.text, i: ln.k, d: o.done, c: now - 36e5 }; }
+    x.tl = tl; x.todo = { on: true, proj: (n.todo && n.todo.proj) || null };
+  }
+  return x;
+}
 function syncNoteTodos() {
   if (notesBusy || !synced) return;
   notesBusy = true;
   try {
-    for (const n of Object.values(N)) {
-      if (!noteLive(n) || !/!!/.test(n.content || "")) continue;
-      const lines = n.content.split("\n"), occ = {}; let changed = false;
-      lines.forEach((ln, i) => {
-        const li = lineInfo(ln); if (!li || !li.text) return;
-        if (!li.id) {   // új „!!” sor: feladat lesz belőle, a sor végére kerül az azonosító
-          // determinisztikus azonosító: ha két eszköz egyszerre dolgozza fel, ugyanaz a feladat lesz
-          const seen = (occ[li.text] = (occ[li.text] || 0) + 1);
-          const tid = "n" + fnv(n.id + "|" + li.text + "|" + seen);
-          if (!D.tasks[tid]) taskFromParse(parseQuick(li.text), { id: tid, src: { note: n.id, text: li.text } });
-          lines[i] = fmtLine(li.ind, li.text, tid, false); changed = true; return;
+    for (const n0 of Object.values(N)) {
+      let n = migrateNote(n0), changed = !!n; n = n || n0;
+      if (!noteOn(n)) { if (changed) putNote(n); continue; }
+      if (!changed && Date.now() - (n.modified || 0) < 60000) { clearTimeout(syncNoteTodos.t); syncNoteTodos.t = setTimeout(notesSoon, 61000); continue; }   // épp szerkesztik a MillNotes-ban: az ottani app intézi
+      const { L, pair } = notePlan(n), old = n.tl || {}, tl = Object.assign({}, old), lines = n.content.split("\n"), now = Date.now();
+      for (const ln of L) {
+        const k = pair.get(ln.i);
+        if (!k) {   // új sor (a MillNotes offline volt): feladat lesz belőle
+          let seen = 1, id; do { id = "n" + fnv(n.id + "|" + ln.text + "|" + seen++); } while (tl[id]);
+          if (!D.tasks[id]) taskFromParse(parseQuick(ln.text), { id, projectId: n.todo.proj || null, done: ln.done || undefined, src: { note: n.id, text: ln.text } });
+          tl[id] = { x: ln.text, i: ln.k, d: ln.done, c: now }; continue;
         }
-        const t = D.tasks[li.id]; if (!t) return;
-        const noteNewer = (n.modified || 0) > (t.modified || 0);
-        if (noteNewer) {
-          if (li.done !== !!t.done) { if (li.done) completeTask(t.id, { silent: true }); else uncomplete(t.id); }
-          if (!li.done && t.src && li.text !== t.src.text) { const q = parseQuick(li.text); upd(t.id, { title: q.title || li.text, src: Object.assign({}, t.src, { text: li.text }) }, true); }
-        } else if (li.done !== !!t.done) { lines[i] = fmtLine(li.ind, li.text, t.id, !!t.done); changed = true; }
-      });
-      if (changed) putNote(Object.assign({}, n, { content: lines.join("\n") }));
+        if (k.off) continue;
+        const t = D.tasks[k.id];
+        if (!t) { if (now - (k.c || 0) > 120000) tl[k.id] = Object.assign({}, old[k.id], { off: 1 }); continue; }   // a MillToDo-ban törölték
+        const e = Object.assign({}, old[k.id], { i: ln.k });
+        if (!!k.d !== ln.done) {          // a jegyzetben pipálták
+          e.d = ln.done;
+          if (ln.done && !t.done) { completeTask(t.id, { silent: true }); if (t.rec && D.tasks[t.id] && !D.tasks[t.id].done) { lines[ln.i] = lines[ln.i].replace(/\[[xX]\]/, "[ ]"); e.d = false; } }
+          else if (!ln.done && t.done) uncomplete(t.id);
+        } else if (!!t.done !== ln.done) {   // a MillToDo-ban pipálták
+          lines[ln.i] = lines[ln.i].replace(/\[( |x|X)\]/, t.done ? "[x]" : "[ ]"); e.d = !!t.done;
+        }
+        if (k.x !== ln.text && !t.done) { const q = parseQuick(ln.text); upd(t.id, { title: q.title || ln.text, src: Object.assign({}, t.src, { text: ln.text }) }, true); e.x = ln.text; }
+        tl[k.id] = e;
+      }
+      const content = lines.join("\n");
+      if (changed || content !== n.content || JSON.stringify(tl) !== JSON.stringify(old)) putNote(Object.assign({}, n, { content, tl }));
     }
   } finally { notesBusy = false; }
 }
-/* a feladat kipipálása visszaír a jegyzetbe (áthúzás), a sor szövegét nem írja át */
+/* a feladat kipipálása visszaír a jegyzetbe, a sor szövegét nem írja át */
 function reflectToNote(t) {
   if (!t || !t.src || !t.src.note || notesBusy) return;
-  const n = N[t.src.note]; if (!noteLive(n)) return;
-  const lines = n.content.split("\n"); let ch = false;
-  lines.forEach((ln, i) => { const li = lineInfo(ln); if (li && li.id === t.id && li.done !== !!t.done) { lines[i] = fmtLine(li.ind, li.text, t.id, !!t.done); ch = true; } });
-  if (ch) putNote(Object.assign({}, n, { content: lines.join("\n") }));
+  const n = N[t.src.note]; if (!noteOn(n) || !n.tl || !n.tl[t.id]) return;
+  const { pair } = notePlan(n), lines = n.content.split("\n"); let ch = false;
+  for (const [i, k] of pair) if (k.id === t.id) { const nl = lines[i].replace(/\[( |x|X)\]/, t.done ? "[x]" : "[ ]"); if (nl !== lines[i]) { lines[i] = nl; ch = true; } }
+  if (ch) putNote(Object.assign({}, n, { content: lines.join("\n"), tl: Object.assign({}, n.tl, { [t.id]: Object.assign({}, n.tl[t.id], { d: !!t.done }) }) }));
 }
 function quickNote(text, imgs = [], when = Date.now()) {
   if (!N[QUICK_FOLDER]) putNote({ id: QUICK_FOLDER, type: "folder", parentId: null, name: "Gyorsjegyzetek", content: "", created: Date.now(), modified: Date.now(), trashedAt: null, pinned: true, color: "green", snapAt: 0, base: 0 });
@@ -1864,7 +1907,7 @@ function vSettings() {
   </div></div>
   <div class="ssec"><h2>Kapcsolatok</h2><div class="sbox">
     ${setRow("Google Naptár", D.meta.gcal ? `Utolsó szinkron: ${rel(D.meta.gcal)} · ${D.meta.gcalHook ? "azonnali" : "5 percenként (az azonnalihoz kell a 5. lépés)"}` : "Oda-vissza szinkron a fő naptáraddal, Apps Script hídon át", `<button class="btn" data-act="gcal">Beállítás</button>`)}
-    ${setRow("Todoist áthozatal", "A meglévő feladatok, projektek és szakaszok egyszeri átvétele", `<button class="btn" data-act="todoist">Áthozatal</button>`)}
+    ${setRow("Todoist áthozatal", "Feladatok, projektek és szakaszok átvétele; újra futtatva frissít, nem duplikál", `<button class="btn" data-act="todoist">Áthozatal</button>`)}
     ${setRow("MillNotes", "Jegyzetben a <b>!!</b>-lel kezdődő sor feladat lesz. A Gyűjtőből balra húzott elem a Gyorsjegyzetek mappába kerül.", "")}
   </div></div>
   <div class="ssec"><h2>Fiók</h2><div class="sbox">
@@ -2227,15 +2270,25 @@ function copyText(s, msg) {
 
 /* ===== Todoist áthozatal ===== */
 function todoistDialog() {
-  const m = modal({ title: "Áthozatal a Todoistból", body: `<p>A Todoistban: <b>Beállítások → Integrációk → Fejlesztő → API token</b>. Másold be ide. A token csak erre az egy áthozatalra kell, nem mentődik el.</p>
+  const again = Object.values(D.tasks).some(t => t && t.td) || Object.values(D.projects).some(p => p && p.td);
+  const m = modal({ title: "Áthozatal a Todoistból", body: `<p>A Todoistban: <b>Beállítások → Integrációk → Fejlesztő → API token</b>. Másold be ide. A token csak erre az áthozatalra kell, nem mentődik el.</p>
     <input class="field" id="tdk" placeholder="API token" autocomplete="off">
+    <div class="tdmode" style="display:grid;gap:8px;margin:12px 0">
+      <label class="tdopt"><input type="radio" name="tdm" value="replace" checked> <span><b>${again ? "Frissítés a Todoist mostani állapotára" : "Áthozatal"}</b><br><small>${again ? "Ami korábban a Todoistból jött, az a mostani állapotra frissül: az új feladatok bejönnek, a megváltozottak frissülnek, a Todoistban már nem létezők (pl. kipipáltak) eltűnnek. Semmi nem lesz kétszer. Amit a MillToDo-ban vagy a MillNotes-ban vettél fel, megmarad." : "Projektek, szakaszok, feladatok és a Gyűjtő elemei."}</small></span></label>
+      ${again ? `<label class="tdopt"><input type="radio" name="tdm" value="reset"> <span><b>Teljes nullázás, aztán áthozatal</b><br><small>Előbb <b>minden</b> feladat, projekt és Gyűjtő-elem törlődik a MillToDo-ból, a saját felvetteid is. A naptárbejegyzéseid megmaradnak.</small></span></label>` : ""}
+    </div>
     <p class="hint">Átjön: projektek, alprojektek, szakaszok, feladatok, alfeladatok, címkék, prioritás, dátum és időpont, a gyakori ismétlések. A dátum nélküli Inbox-elemek a Gyűjtőbe kerülnek.</p><div id="tdlog" class="hint"></div>`,
     foot: `<button class="btn pri" id="tdgo">Áthozatal</button>` });
   m.el.querySelector("#tdgo").onclick = async () => {
-    const tok = m.el.querySelector("#tdk").value.trim(); if (!tok) return;
-    const log = m.el.querySelector("#tdlog"), btn = m.el.querySelector("#tdgo"); btn.disabled = true;
-    try { const r = await importTodoist(tok, s => (log.textContent = s)); log.innerHTML = `<b>Kész!</b> ${r.p} projekt, ${r.t} feladat, ${r.c} Gyűjtő-elem jött át.`; render(); }
-    catch (e) { log.innerHTML = `<span style="color:var(--bad)">Nem sikerült: ${esc(e.message)}</span>`; btn.disabled = false; }
+    const tok = m.el.querySelector("#tdk").value.trim(); if (!tok) { m.el.querySelector("#tdk").focus(); return; }
+    const mode = (m.el.querySelector("input[name=tdm]:checked") || {}).value || "replace";
+    const log = m.el.querySelector("#tdlog"), btn = m.el.querySelector("#tdgo");
+    if (mode === "reset" && btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = "Igen, mindent törlök és áthozom"; btn.classList.add("bad"); log.innerHTML = `<b style="color:var(--bad)">Biztos? A MillToDo minden feladata és projektje törlődik.</b>`; return; }
+    btn.disabled = true;
+    try {
+      const r = await importTodoist(tok, s => (log.textContent = s), mode);
+      log.innerHTML = `<b>Kész!</b> ${r.p} projekt · ${r.tn} új és ${r.tu} frissített feladat · ${r.td} eltávolítva · ${r.c} Gyűjtő-elem.`; render();
+    } catch (e) { log.innerHTML = `<span style="color:var(--bad)">Nem sikerült: ${esc(e.message)}</span>`; btn.disabled = false; }
   };
 }
 async function tdGet(tok, path) {
@@ -2266,37 +2319,100 @@ function tdRec(str) {
   if (/^every year|^yearly|évente/.test(s)) return "y:*";
   return null;
 }
-async function importTodoist(tok, say) {
+async function importTodoist(tok, say, mode = "replace") {
   say("Projektek…"); const projects = await tdGet(tok, "projects");
   say("Szakaszok…"); const sections = await tdGet(tok, "sections");
   say("Feladatok…"); const tasks = await tdGet(tok, "tasks");
+  if (mode === "reset") {
+    say("Törlés…");
+    for (const id of Object.keys(D.tasks)) put("tasks/" + id, null);
+    for (const id of Object.keys(D.projects)) put("projects/" + id, null);
+    for (const id of Object.keys(D.capture || {})) put("capture/" + id, null);
+  }
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const pmap = {}, smap = {}, tmap = {};
   const inbox = projects.find(p => p.inbox_project || p.is_inbox_project);
   const COLORS = { berry_red: "#f472b6", red: "#fb7185", orange: "#f97316", yellow: "#fbbf24", olive_green: "#a3e635", lime_green: "#a3e635", green: "#34d399", mint_green: "#34d399", teal: "#22d3ee", sky_blue: "#22d3ee", light_blue: "#60a5fa", blue: "#60a5fa", grape: "#a78bfa", violet: "#a78bfa", lavender: "#a78bfa", magenta: "#f472b6", salmon: "#fb7185", charcoal: "#94a3b8", grey: "#94a3b8", taupe: "#94a3b8" };
+  // projektek: a Todoist-azonosító (td) alapján frissül, nem jön létre újra
   let pc = 0;
-  for (const p of projects) { if (inbox && p.id === inbox.id) continue; const ex = Object.values(D.projects).find(x => x.td === p.id); pmap[p.id] = ex ? ex.id : "p" + rid(8); }
+  for (const p of projects) { if (inbox && p.id === inbox.id) continue; const ex = Object.values(D.projects).find(x => x && x.td === p.id); pmap[p.id] = ex ? ex.id : "p" + rid(8); }
   for (const p of projects) {
     if (!pmap[p.id]) continue;
-    put("projects/" + pmap[p.id], Object.assign({ sections: {} }, D.projects[pmap[p.id]] || {}, { id: pmap[p.id], name: p.name, color: COLORS[p.color] || PCOLORS[pc % PCOLORS.length], parentId: p.parent_id ? pmap[p.parent_id] || null : null, order: p.child_order || p.order || 0, td: p.id }));
+    const ex = D.projects[pmap[p.id]];
+    const o = Object.assign({ sections: {} }, ex || {}, { id: pmap[p.id], name: p.name, color: (ex && ex.color) || COLORS[p.color] || PCOLORS[pc % PCOLORS.length], parentId: p.parent_id ? pmap[p.parent_id] || null : null, order: p.child_order || p.order || 0, td: p.id });
+    if (!ex || !same(ex, o)) put("projects/" + pmap[p.id], o);
     pc++;
   }
-  for (const s of sections) { const pid = pmap[s.project_id]; if (!pid) continue; smap[s.id] = "s" + rid(6); put(`projects/${pid}/sections/${smap[s.id]}`, { id: smap[s.id], name: s.name, order: s.section_order || s.order || 0 }); }
-  let tc = 0, cc = 0;
-  const done = new Set(Object.values(D.tasks).map(t => t.td).filter(Boolean));
-  for (const t of tasks) if (!done.has(t.id)) tmap[t.id] = "t" + rid(9);
+  // szakaszok: td alapján, régebbi (jelölés nélküli) áthozatalnál név alapján; a kétszer létrejöttek összevonódnak
+  const sremap = {};
+  for (const s of sections) {
+    const pid = pmap[s.project_id]; if (!pid) continue;
+    const secs = Object.values((D.projects[pid] || {}).sections || {}).filter(Boolean);
+    let keep = secs.find(x => x.td === s.id) || secs.find(x => !x.td && fold(x.name) === fold(s.name));
+    const sid = keep ? keep.id : "s" + rid(6);
+    smap[s.id] = sid;
+    const o = { id: sid, name: s.name, order: s.section_order || s.order || 0, td: s.id };
+    if (!keep || !same(Object.assign({}, keep), o)) put(`projects/${pid}/sections/${sid}`, o);
+    for (const x of secs) if (x.id !== sid && !x.td && fold(x.name) === fold(s.name)) { sremap[x.id] = sid; put(`projects/${pid}/sections/${x.id}`, null); }
+  }
+  const liveSec = new Set(sections.map(s => s.id));
+  for (const p of Object.values(D.projects)) {
+    if (!p || !p.td) continue;
+    for (const x of Object.values(p.sections || {})) if (x && x.td && !liveSec.has(x.td)) { sremap[x.id] = null; put(`projects/${p.id}/sections/${x.id}`, null); }
+  }
+  // feladatok: td alapján frissül; ami a Todoistban már nincs meg, eltűnik
+  let tn = 0, tu = 0, tdl = 0, cc = 0;
+  const byTd = {}; for (const t of Object.values(D.tasks)) if (t && t.td) { if (byTd[t.td]) { put("tasks/" + t.id, null); tdl++; } else byTd[t.td] = t; }   // korábbi duplikátumok
+  for (const t of tasks) tmap[t.id] = byTd[t.id] ? byTd[t.id].id : "t" + rid(9);
+  const liveT = new Set(), liveC = new Set();
+  const caps = Object.values(D.capture || {}).filter(c => c && c.id);
   for (const t of tasks) {
-    if (!tmap[t.id]) continue;
     const due = t.due ? (t.due.date || "").slice(0, 10) : null;
     const time = t.due && (t.due.datetime || (t.due.date || "").length > 10) ? fmtT(new Date(t.due.datetime || t.due.date).getTime()) : null;
-    if (inbox && t.project_id === inbox.id && !due && !t.parent_id && !t.labels?.length) { addCapture(t.content + (t.description ? " — " + t.description : "")); cc++; continue; }
+    if (inbox && t.project_id === inbox.id && !due && !t.parent_id && !t.labels?.length) {
+      const text = t.content + (t.description ? " — " + t.description : "");
+      liveC.add(t.id);
+      const ex = caps.find(c => c.td === t.id) || caps.find(c => !c.td && fold(c.text).trim() === fold(text).trim());
+      if (ex) { if (ex.td !== t.id || ex.text !== text) put("capture/" + ex.id, Object.assign({}, ex, { text, td: t.id })); ex.td = t.id; }
+      else { const id = addCapture(text); put("capture/" + id, Object.assign({}, D.capture[id], { td: t.id })); }
+      cc++; continue;
+    }
+    liveT.add(t.id);
     let rec = t.due && t.due.is_recurring ? tdRec(t.due.string) : null;
     if (rec === "w:*") rec = "w:" + dow(due || today()); if (rec === "m:*") rec = "m:" + pd(due || today()).getDate(); if (rec === "y:*") rec = "y:" + (due || today()).slice(5);
     const note = (t.description || "") + (t.due && t.due.is_recurring && !rec ? `\n(Todoist ismétlés: ${t.due.string})` : "");
-    const o = clean({ id: tmap[t.id], td: t.id, title: t.content, note: note.trim(), projectId: pmap[t.project_id] || null, sectionId: smap[t.section_id] || null, parentId: t.parent_id ? tmap[t.parent_id] || null : null, labels: t.labels || [], prio: 5 - (t.priority || 1), due, time, rec, done: false, created: Date.parse(t.added_at || t.created_at || "") || Date.now(), modified: Date.now(), order: t.child_order || t.order || 0, postponed: 0, dur: t.duration && t.duration.unit === "minute" ? t.duration.amount : null });
-    put("tasks/" + o.id, o); tc++;
-    if (tc % 50 === 0) say(`${tc} feladat…`);
+    const ex = byTd[t.id];
+    const f = { title: t.content, note: note.trim(), projectId: pmap[t.project_id] || null, sectionId: smap[t.section_id] || null, parentId: t.parent_id ? tmap[t.parent_id] || null : null, labels: t.labels || [], prio: 5 - (t.priority || 1), due, time, rec, done: false, order: t.child_order || t.order || 0, dur: t.duration && t.duration.unit === "minute" ? t.duration.amount : null };
+    if (!f.note) delete f.note;   // a MillToDo-ban hozzáírt megjegyzés megmarad, ha a Todoistban nincs leírás
+    const nz = o => { const x = {}; for (const k in f) { let v = o[k]; if (v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && !v.length)) v = null; x[k] = v; } return x; };
+    if (ex) {
+      if (!same(nz(ex), nz(f)) || ex.done) { put("tasks/" + ex.id, clean(Object.assign({}, ex, f, { modified: Date.now(), doneAt: undefined }))); tu++; }
+    } else {
+      put("tasks/" + tmap[t.id], clean(Object.assign({ id: tmap[t.id], td: t.id }, f, { created: Date.parse(t.added_at || t.created_at || "") || Date.now(), modified: Date.now(), postponed: 0 }))); tn++;
+    }
+    if ((tn + tu) % 50 === 0 && tn + tu) say(`${tn + tu} feladat…`);
   }
-  return { p: pc, t: tc, c: cc };
+  // ami korábban a Todoistból jött, de ott már nincs meg (kipipálták vagy törölték)
+  for (const t of Object.values(D.tasks)) {
+    if (!t) continue;
+    if (t.td && !liveT.has(t.td)) { put("tasks/" + t.id, null); tdl++; continue; }
+    if (t.sectionId && t.sectionId in sremap) put("tasks/" + t.id, clean(Object.assign({}, t, { sectionId: sremap[t.sectionId] || null })));
+  }
+  const seenC = new Set();
+  for (const c of Object.values(D.capture || {})) {
+    if (!c || !c.id) continue;
+    if (c.td && !liveC.has(c.td)) { put("capture/" + c.id, null); continue; }
+    if (c.td) { if (seenC.has(c.td)) put("capture/" + c.id, null); seenC.add(c.td); continue; }
+    const k = fold(c.text).trim(); if (Object.values(D.capture).some(o => o && o.td && fold(o.text).trim() === k)) put("capture/" + c.id, null);   // a korábbi áthozatal duplikátuma
+  }
+  // a Todoistban már nem létező projekt: törlődik, ha nincs benne saját feladat
+  const liveP = new Set(projects.map(p => p.id));
+  for (const p of Object.values(D.projects)) {
+    if (!p || !p.td || liveP.has(p.td)) continue;
+    const used = Object.values(D.tasks).some(t => t && t.projectId === p.id) || Object.values(D.projects).some(x => x && x.parentId === p.id);
+    if (used) put("projects/" + p.id, Object.assign({}, p, { td: undefined })); else put("projects/" + p.id, null);
+  }
+  return { p: pc, tn, tu, td: tdl, c: cc };
 }
 
 /* ===== Eseménykezelés ===== */
